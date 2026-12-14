@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SpendPulse · 消费脉搏</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+    <link rel="stylesheet" href="/style.css">
+    <script>
+        tailwind.config = { theme: { extend: { fontFamily: { sans: ['Inter', 'PingFang SC', 'Microsoft YaHei', 'sans-serif'] } } } };
+    </script>
+</head>
+<body class="bg-slate-950 text-slate-200 font-sans antialiased">
+<div id="app" v-cloak>
+
+    <!-- ============ TOP BAR ============ -->
+    <header class="topbar">
+        <div class="max-w-[1680px] mx-auto px-5 py-3 flex flex-wrap items-center gap-3">
+            <div class="flex items-center gap-2.5 mr-2">
+                <div class="logo-mark"><span class="pulse-dot"></span>SP</div>
+                <div>
+                    <div class="text-[17px] font-bold tracking-wide text-white leading-none">SpendPulse <span class="text-slate-500 font-normal text-xs">消费脉搏</span></div>
+                    <div class="text-[10px] text-slate-500 tracking-[0.18em] mt-1">BURN RATE ANALYTICS</div>
+                </div>
+            </div>
+
+            <div class="hidden md:flex items-center gap-1 text-xs bg-slate-900/70 border border-slate-800 rounded-lg px-2 py-1.5">
+                <span class="text-slate-500 mr-1">查看</span>
+                <select v-model="viewYear" @change="loadDashboard" class="mini-select">
+                    <option v-for="y in yearOptions" :key="y" :value="y">{{y}} 年</option>
+                </select>
+                <select v-model="viewMonth" @change="loadDashboard" class="mini-select">
+                    <option v-for="m in 12" :key="m" :value="m">{{m}} 月</option>
+                </select>
+            </div>
+
+            <div class="flex-1"></div>
+
+            <!-- mode capsule -->
+            <div class="mode-pills">
+                <button v-for="m in modes" :key="m.key" @click="switchMode(m.key)"
+                        :class="['mode-pill', a && a.mode === m.key ? 'active' : '']" :title="m.tip">{{m.label}}</button>
+            </div>
+
+            <button class="btn-ghost" @click="openBudget">💰 年 / 月预算设置</button>
+            <button class="btn-ghost" @click="checkReports" title="检查昨日日报与上月月报">🔄 补算报表</button>
+            <button class="btn-danger" @click="confirmReset = true">🗑 清空演示数据 / 重置账本</button>
+        </div>
+    </header>
+
+    <main class="max-w-[1680px] mx-auto px-5 pb-10 pt-4">
+
+        <!-- ============ 4 KPI CARDS ============ -->
+        <section class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <!-- Card 1: health grid -->
+            <div :class="['card health-card', healthClass]">
+                <div class="flex items-start justify-between">
+                    <div>
+                        <div class="card-label text-white/70">资金健康状态格 · HEALTH GRID</div>
+                        <div class="text-[30px] font-extrabold mt-2 leading-tight">{{ a.healthTitle || '—' }}</div>
+                        <div class="text-xs text-white/80 mt-1 flex items-center gap-1.5">
+                            <span class="status-dot"></span>{{ statusEn }} · {{ a.modeLabel }}
+                        </div>
+                    </div>
+                    <div class="text-right">
+                        <div class="text-[10px] tracking-widest text-white/70">BURN INDEX</div>
+                        <div class="text-[38px] font-extrabold leading-none mt-1 tabular-nums">{{ fmt2(a.burnIndex) }}</div>
+                        <div class="text-[10px] text-white/70 mt-1">时间进度 {{ pct(a.timeProgress) }} · 消耗率 {{ pct(a.spendRatio) }}</div>
+                    </div>
+                </div>
+                <div class="mt-4 pt-3 border-t border-white/20 flex items-end justify-between">
+                    <div>
+                        <div class="text-[11px] text-white/75">未来每天最多可花</div>
+                        <div class="text-[26px] font-bold tabular-nums">¥{{ money(a.safeDailyLimit) }}</div>
+                    </div>
+                    <div class="text-right text-[11px] text-white/80 max-w-[52%] leading-snug">{{ a.healthHint }}</div>
+                </div>
+                <div v-if="a.mode === 'STRICT_FRUGALITY'" class="mt-2 text-[11px] bg-black/20 rounded-md px-2.5 py-1.5">
+                    🛟 20% 储蓄安全垫 · 剩余额度 ≈ {{ a.coffeeCups }} 杯 ¥20 咖啡 / {{ a.simpleMeals }} 顿 ¥30 简餐
+                </div>
+            </div>
+
+            <!-- Card 2 -->
+            <div class="card">
+                <div class="card-label">本月剩余弹性预算</div>
+                <div class="kpi-big">¥{{ money(a.remainingElastic) }}</div>
+                <div class="text-[11px] text-slate-400 mt-1">有效弹性预算 ¥{{ money(a.effectiveElasticBudget) }} · 已用 ¥{{ money(a.elasticSpent) }}</div>
+                <div class="progress-track mt-3"><div class="progress-fill bg-indigo-500" :style="{width: clampPct(a.spendRatio)}"></div></div>
+                <div class="flex justify-between text-[10px] text-slate-500 mt-1.5"><span>弹性消耗 {{ pct(a.spendRatio) }}</span><span>理想 {{ pct(a.timeProgress) }}</span></div>
+                <div class="mt-3 pt-3 border-t border-slate-800/80">
+                    <div class="flex justify-between text-xs"><span class="text-slate-400">月总预算 / 固定支出</span><span class="tabular-nums">¥{{ money(a.monthlyBudget) }} / ¥{{ money(a.fixedDeduction) }}</span></div>
+                    <div class="progress-track mt-2"><div class="progress-fill bg-sky-500" :style="{width: clampPct(a.monthTotalSpent / a.monthlyBudget)}"></div></div>
+                    <div class="flex justify-between text-[10px] text-slate-500 mt-1.5"><span>当月实际总支出 ¥{{ money(a.monthTotalSpent) }}</span><span>{{ a.monthTxCount }} 笔</span></div>
+                </div>
+                <div v-if="a.budgetOverview && a.budgetOverview.overAllocated" class="warn-chip mt-2">⚠ 12 个月预算合计 ¥{{ money(a.budgetOverview.sumMonthlyBudgets) }} 已超出年度总预算 ¥{{ money(a.budgetOverview.annualBudget) }}</div>
+            </div>
+
+            <!-- Card 3 -->
+            <div class="card">
+                <div class="card-label">消费速度 vs 近 7 日速度</div>
+                <div class="flex items-end gap-2 mt-2">
+                    <div class="kpi-big">¥{{ money(a.currentDailyPace) }}</div><span class="text-xs text-slate-500 mb-1">/ 天（当月日均）</span>
+                </div>
+                <div class="mt-3 space-y-2.5">
+                    <div>
+                        <div class="flex justify-between text-[11px] text-slate-400 mb-1"><span>当月日均</span><span class="tabular-nums">¥{{ money(a.currentDailyPace) }}</span></div>
+                        <div class="progress-track"><div class="progress-fill bg-violet-400" :style="{width: paceWidth(a.currentDailyPace)}"></div></div>
+                    </div>
+                    <div>
+                        <div class="flex justify-between text-[11px] text-slate-400 mb-1"><span>近 7 日日均</span><span class="tabular-nums">¥{{ money(a.last7DailyPace) }}</span></div>
+                        <div class="progress-track"><div class="progress-fill bg-amber-400" :style="{width: paceWidth(a.last7DailyPace)}"></div></div>
+                    </div>
+                </div>
+                <div class="mt-4 pt-3 border-t border-slate-800/80 text-xs space-y-1.5">
+                    <div class="flex justify-between"><span class="text-slate-400">加权预测日均 (60%/40%)</span><span class="tabular-nums">¥{{ money(a.forecastDaily) }}</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">预计月底弹性总支出</span><span class="tabular-nums">¥{{ money(a.forecastElasticTotal) }}</span></div>
+                    <div class="flex justify-between"><span class="text-slate-400">预计月底{{ a.forecastMonthEndVariance >= 0 ? '结余' : '超支' }}</span>
+                        <span :class="['font-semibold tabular-nums', a.forecastMonthEndVariance >= 0 ? 'text-emerald-400' : 'text-rose-400']">¥{{ money(Math.abs(a.forecastMonthEndVariance)) }}</span></div>
+                </div>
+            </div>
+
+            <!-- Card 4 -->
+            <div class="card">
+                <div class="card-label">年度总预算使用进度</div>
+                <div class="kpi-big">{{ pct(a.yearUsageRate) }}</div>
+                <div class="text-[11px] text-slate-400 mt-1">年度总预算 ¥{{ money(a.annualBudget) }}</div>
+                <div class="progress-track mt-3"><div :class="['progress-fill', a.yearUsageRate > 1 ? 'bg-rose-500' : 'bg-emerald-500']" :style="{width: clampPct(a.yearUsageRate)}"></div></div>
+                <div class="flex justify-between text-[10px] text-slate-500 mt-1.5"><span>已用 ¥{{ money(a.yearSpent) }}</span><span>100%</span></div>
+                <div class="mt-4 pt-3 border-t border-slate-800/80">
+                    <div class="text-[11px] text-slate-400">剩余可支配年额度</div>
+                    <div :class="['text-[22px] font-bold tabular-nums mt-0.5', a.yearRemaining < 0 ? 'text-rose-400' : 'text-emerald-400']">¥{{ money(a.yearRemaining) }}</div>
+                </div>
+                <div class="mt-3 text-[11px] text-slate-400 flex justify-between">
+                    <span>12 月预算合计</span><span class="tabular-nums">¥{{ money(a.budgetOverview ? a.budgetOverview.sumMonthlyBudgets : 0) }}</span>
+                </div>
+                <div :class="['text-[11px] mt-1', a.budgetOverview && a.budgetOverview.overAllocated ? 'text-rose-400' : 'text-emerald-400']">
+                    {{ a.budgetOverview && a.budgetOverview.overAllocated ? '⚠ 月度分配超额' : '✓ 月度分配未超额' }} · 差额 ¥{{ money(a.budgetOverview ? Math.abs(a.budgetOverview.difference) : 0) }}
+                </div>
+            </div>
+        </section>
+
+        <!-- ============ QUICK ENTRY ============ -->
+        <section class="card mt-4 !py-3">
+            <form @submit.prevent="submitExpense" class="flex flex-wrap items-center gap-2.5">
+                <span class="text-xs font-semibold text-slate-300 mr-1 whitespace-nowrap">⚡ 极速记账</span>
+                <input v-model="form.itemName" class="field !w-52" placeholder="支出项名称，如 牛肉面" required>
+                <div class="relative"><span class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500 text-sm">¥</span>
+                    <input v-model.number="form.amount" class="field !w-32 !pl-7" type="number" min="0.01" step="0.01" placeholder="金额" required></div>
+                <select v-model="form.category" class="field !w-32"><option v-for="c in categories" :key="c" :value="c">{{c}}</option></select>
+                <input v-model="form.expenseDate" type="date" class="field !w-40">
+                <label class="flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer select-none px-1">
+                    <input type="checkbox" v-model="form.isFixed" class="accent-amber-500"> 固定刚性支出
+                </label>
+                <button type="submit" class="btn-primary" :disabled="saving">{{ saving ? '记录中…' : '＋ 记一笔' }}</button>
+                <span class="text-[11px] text-slate-500 ml-auto">提交后所有图表与健康格子实时重绘</span>
+            </form>
+        </section>
+
+        <!-- ============ TWO CORE CHARTS ============ -->
+        <section class="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-4">
+            <div class="card chart-card">
+                <div class="flex items-center justify-between mb-1">
+                    <div><div class="card-title">资金燃尽图 <span class="text-slate-500 font-normal text-xs">BURN RATE</span></div>
+                        <div class="text-[11px] text-slate-500 mt-1">理想匀速 vs 实际累计弹性支出 vs 加权预测延长线</div></div>
+                    <div class="text-right text-[11px] text-slate-400">第 {{ a.statDay }} / {{ a.daysInMonth }} 天<br><span class="text-slate-600">{{ a.statDate }}</span></div>
+                </div>
+                <div id="burnChart" class="chart-box"></div>
+            </div>
+            <div class="card chart-card">
+                <div class="flex items-center justify-between mb-1">
+                    <div><div class="card-title">每日消费 K 线图 <span class="text-slate-500 font-normal text-xs">OHLC + MA5</span></div>
+                        <div class="text-[11px] text-slate-500 mt-1">红色阳线＝超标日 · 绿色阴线＝达标日 · 初始日均 ¥{{ money(a.initialDailyBudget) }}</div></div>
+                    <button class="btn-ghost !py-1 !px-2 !text-[11px]" @click="toggleKlineFixed">{{ klineIncludeFixed ? '含固定账单' : '仅弹性消费' }}</button>
+                </div>
+                <div id="klineChart" class="chart-box"></div>
+            </div>
+        </section>
+
+        <!-- ============ BOTTOM TWO COLUMNS ============ -->
+        <section class="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-4">
+            <div class="card">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="card-title">最近消费流水</div>
+                    <span class="text-[11px] text-slate-500">{{ recentExpenses.length }} 条 · 共 ¥{{ money(a.monthTotalSpent) }}(本月)</span>
+                </div>
+                <div class="list-scroll">
+                    <div v-if="!recentExpenses.length" class="empty">暂无流水，先用上方「极速记账」记一笔吧。</div>
+                    <div v-for="e in recentExpenses" :key="e.id" class="tx-row">
+                        <div :class="['cat-dot', catColor(e.category)]"></div>
+                        <div class="min-w-0 flex-1">
+                            <div class="text-[13px] text-slate-200 truncate">{{ e.itemName }}
+                                <span v-if="e.isFixed" class="badge-amber ml-1">固定</span></div>
+                            <div class="text-[10px] text-slate-500 mt-0.5">{{ e.expenseDate }} · {{ e.category }}</div>
+                        </div>
+                        <div class="text-[13px] font-semibold tabular-nums text-slate-100">-¥{{ money(e.amount) }}</div>
+                        <button class="del-btn" @click="removeExpense(e.id)" title="删除这笔误记">✕</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="flex items-center justify-between mb-3">
+                    <div class="card-title">自动财务体检报告</div>
+                    <div class="tab-group">
+                        <button :class="['tab', reportTab === 'daily' ? 'active' : '']" @click="reportTab = 'daily'">日报 {{ dailyReports.length }}</button>
+                        <button :class="['tab', reportTab === 'monthly' ? 'active' : '']" @click="reportTab = 'monthly'">月报 {{ monthlyReports.length }}</button>
+                    </div>
+                </div>
+                <div class="list-scroll">
+                    <template v-if="reportTab === 'daily'">
+                        <div v-if="!dailyReports.length" class="empty">暂无日报，每日 22:00 自动生成，或点击顶部「补算报表」。</div>
+                        <div v-for="r in dailyReports" :key="r.id" class="report-row">
+                            <div class="flex items-center justify-between">
+                                <div class="flex items-center gap-2">
+                                    <span :class="['health-chip', statusChip(r.healthStatus)]"></span>
+                                    <span class="text-[13px] font-semibold text-slate-200">{{ r.reportDate }}</span>
+                                    <span class="text-[10px] text-slate-500">{{ r.healthStatus }}</span>
+                                </div>
+                                <div class="text-[12px] tabular-nums text-slate-300">¥{{ money(r.totalSpent) }} <span class="text-slate-600">/ {{ r.txCount }} 笔</span></div>
+                            </div>
+                            <div class="text-[11px] text-slate-400 leading-relaxed mt-1.5">{{ r.summaryText }}</div>
+                            <div class="text-[10px] text-slate-600 mt-1">安全日均快照 ¥{{ money(r.safeDailyLimitSnapshot) }} · 单笔最高 ¥{{ money(r.maxSingleAmount) }}</div>
+                        </div>
+                    </template>
+                    <template v-else>
+                        <div v-if="!monthlyReports.length" class="empty">暂无月报，每月 1 日 00:05 自动生成上月体检总结。</div>
+                        <div v-for="r in monthlyReports" :key="r.id" class="report-row">
+                            <div class="flex items-center justify-between">
+                                <span class="text-[13px] font-semibold text-slate-200">{{ r.yearMonth }} 月度体检</span>
+                                <span :class="['text-[12px] font-semibold tabular-nums', r.varianceAmount >= 0 ? 'text-emerald-400' : 'text-rose-400']">
+                                    {{ r.varianceAmount >= 0 ? '结余' : '超支' }} ¥{{ money(Math.abs(r.varianceAmount)) }}</span>
+                            </div>
+                            <div class="flex gap-3 text-[10px] mt-2">
+                                <span class="text-slate-400">预算 ¥{{ money(r.budgetAmount) }}</span>
+                                <span class="text-slate-400">实际 ¥{{ money(r.actualSpent) }}</span>
+                                <span class="text-emerald-400">绿 {{ r.greenDays }}</span>
+                                <span class="text-amber-400">黄 {{ r.yellowDays }}</span>
+                                <span class="text-rose-400">红 {{ r.redDays }}</span>
+                                <span class="text-slate-400">TOP {{ r.topCategory }}</span>
+                            </div>
+                            <div class="text-[11px] text-slate-400 leading-relaxed mt-1.5">{{ r.summaryText }}</div>
+                        </div>
+                    </template>
+                </div>
+            </div>
+        </section>
+
+        <footer class="text-center text-[11px] text-slate-600 mt-6">
+            SpendPulse · Java 17 + Spring Boot 3 + SQLite · 本地单机零配置运行
+            <span v-if="compensatedReports > 0" class="ml-2 text-slate-500">（本次自动补算 {{ compensatedReports }} 份报表）</span>
+        </footer>
+    </main>
+
+    <!-- ============ BUDGET MODAL ============ -->
+    <div v-if="budgetModal" class="modal-mask" @click.self="budgetModal = false">
+        <div class="modal-box">
+            <div class="flex items-center justify-between mb-4"><div class="card-title">年 / 月预算设置</div>
+                <button class="del-btn !text-base" @click="budgetModal = false">✕</button></div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div class="panel">
+                    <div class="text-xs font-semibold text-slate-300 mb-2">年度总预算（自动均摊 12 个月）</div>
+                    <div class="flex gap-2">
+                        <input v-model.number="annualForm.amount" type="number" min="1" step="100" class="field flex-1">
+                        <button class="btn-primary" @click="saveAnnual">应用年预算</button>
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-2 leading-relaxed">修改后，未手动定制的月份自动按 12 个月均摊初始化。</div>
+                </div>
+                <div class="panel">
+                    <div class="text-xs font-semibold text-slate-300 mb-2">单独定制月预算</div>
+                    <div class="flex flex-wrap gap-2">
+                        <select v-model.number="monthForm.month" @change="syncMonthForm" class="field !w-24">
+                            <option v-for="m in 12" :key="m" :value="m">{{m}} 月</option></select>
+                        <input v-model.number="monthForm.amount" type="number" min="1" step="100" class="field !w-32" placeholder="月预算">
+                        <input v-model.number="monthForm.reserve" type="number" min="0" step="100" class="field !w-36" placeholder="固定支出预留">
+                        <button class="btn-primary" @click="saveMonthly">保存并均摊</button>
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-2 leading-relaxed">保存后自动重算当年剩余未过月份的均摊建议额度。</div>
+                </div>
+            </div>
+            <div class="mt-4">
+                <div class="flex justify-between text-xs mb-2">
+                    <span class="text-slate-300 font-semibold">{{ viewYear }} 年 12 个月分配概览</span>
+                    <span :class="overview.overAllocated ? 'text-rose-400' : 'text-emerald-400'">
+                        合计 ¥{{ money(overview.sumMonthlyBudgets) }} / 年度 ¥{{ money(overview.annualBudget) }}
+                        {{ overview.overAllocated ? '· ⚠ 已超出' : '· ✓ 未超额' }}</span>
+                </div>
+                <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">
+                    <div v-for="m in overview.months" :key="m.month" :class="['month-cell', m.month === viewMonth ? 'current' : '']">
+                        <div class="text-[10px] text-slate-500">{{ m.month }} 月 <span v-if="m.custom" class="text-amber-400" title="手动定制">★</span></div>
+                        <div class="text-[12px] font-semibold tabular-nums mt-0.5">¥{{ money(m.amount) }}</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ============ RESET CONFIRM ============ -->
+    <div v-if="confirmReset" class="modal-mask" @click.self="confirmReset = false">
+        <div class="modal-box !max-w-md text-center">
+            <div class="text-3xl mb-3">⚠️</div>
+            <div class="card-title">确认清空演示数据 / 重置账本？</div>
+            <p class="text-xs text-slate-400 mt-3 leading-relaxed">
+                将删除全部消费流水、自动日报与月报，并把年预算重置为 ¥60,000 / 月预算 ¥5,000、模式恢复为「财务规划型」。<br>
+                <span class="text-rose-400 font-semibold">此操作不可撤销。</span>
+            </p>
+            <div class="flex gap-3 justify-center mt-5">
+                <button class="btn-ghost" @click="confirmReset = false">取消</button>
+                <button class="btn-danger-solid" @click="resetAll">确认清空</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- toast -->
+    <transition name="fade"><div v-if="toast" :class="['toast', toastType === 'error' ? 'toast-err' : '']">{{ toast }}</div></transition>
+    <div v-if="loading" class="loading-bar"></div>
+</div>
+<script src="/app.js"></script>
+</body>
+</html>
