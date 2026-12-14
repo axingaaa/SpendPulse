@@ -5,7 +5,8 @@
 
 Unlike a plain ledger app that only records transactions, SpendPulse applies a **financial-grade Burn Rate model**, a **daily consumption candlestick (K-line) chart**, and a **red / yellow / green capital health grid** to turn raw expenses into a live, forward-looking spending limit.
 
-![SpendPulse Dashboard — screenshot placeholder](docs/screenshots/dashboard.png)
+<img width="1692" height="1160" alt="image" src="https://github.com/user-attachments/assets/4fc57755-1ae1-4274-9d34-7458e8d58776" />
+
 
 <!-- SCREENSHOT PLACEHOLDER: replace docs/screenshots/dashboard.png with a full-page screenshot of the dashboard -->
 
